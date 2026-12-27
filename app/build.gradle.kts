@@ -113,6 +113,12 @@ android {
                 // plano de verdad se saltan y el resto se ejecuta igual.
                 val hostLibs = rootProject.file("build-host")
                 test.systemProperty("java.library.path", hostLibs.absolutePath)
+                // Robolectric descarga el Android simulado por su cuenta; ver
+                // el motivo de usar esta copia en settings.gradle.kts.
+                test.systemProperty(
+                    "robolectric.dependency.repo.url",
+                    "https://maven-central.storage-download.googleapis.com/maven2",
+                )
                 test.systemProperty("dwg.hostlib", File(hostLibs, System.mapLibraryName("dwgjni")).absolutePath)
                 test.systemProperty(
                     "dwg.samples",

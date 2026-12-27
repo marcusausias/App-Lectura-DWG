@@ -1,15 +1,16 @@
 # Compila la app y deja el APK listo para descargar.
 #
 # Cada cambio deja un APK de prueba en la pestaña Actions → la ejecución →
-# "Artifacts". Una etiqueta como v0.3.1 publica además esa versión en Releases,
-# que es de donde se descarga para instalarla.
+# "Artifacts". Al publicar una versión en Releases, que es de donde se descarga
+# para instalarla, se le añade el APK.
 name: Android
 
 on:
   push:
     branches: ["main", "claude/**"]
-    tags: ["v*"]
   pull_request:
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -101,10 +102,10 @@ jobs:
             app/build/test-results
           if-no-files-found: ignore
 
-  # Solo con una etiqueta. Va aparte para que el permiso de escritura no lo
-  # tenga el trabajo que descarga y compila código de terceros.
+  # Solo al publicar una versión. Va aparte para que el permiso de escritura no
+  # lo tenga el trabajo que descarga y compila código de terceros.
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'release'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -112,30 +113,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Comprobar que la etiqueta coincide con la versión
-        run: grep -qF "versionName = \"${GITHUB_REF_NAME#v}\"" app/build.gradle.kts
-
       - uses: actions/download-artifact@v4
         with:
           name: planos-dwg-apk
           path: salida
 
-      # El nombre del APK no lleva la versión para que el enlace de descarga
-      # directa, el que aparece en el manual, sirva siempre.
-      - name: Publicar la versión
+      # Vale cualquier etiqueta: la versión buena es la de build.gradle.kts. El
+      # nombre del APK no la lleva para que el enlace de descarga directa, el que
+      # aparece en el manual, sirva siempre.
+      - name: Añadir el APK a la versión
         env:
           GH_TOKEN: ${{ github.token }}
+          ETIQUETA: ${{ github.event.release.tag_name }}
         run: |
+          version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
           mv "salida/PlanosDWG-${GITHUB_SHA::7}.apk" PlanosDWG.apk
           cp docs/Manual-de-instalacion.pdf .
-          titulo="Planos DWG ${GITHUB_REF_NAME#v}"
-          notas="docs/versiones/${GITHUB_REF_NAME#v}.md"
-          # Si la versión se ha creado desde la web de GitHub ya existe, y solo
-          # falta añadirle los archivos y el texto.
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" PlanosDWG.apk Manual-de-instalacion.pdf --clobber
-            gh release edit "$GITHUB_REF_NAME" --title "$titulo" --notes-file "$notas"
-          else
-            gh release create "$GITHUB_REF_NAME" PlanosDWG.apk Manual-de-instalacion.pdf \
-              --title "$titulo" --notes-file "$notas"
+          gh release upload "$ETIQUETA" PlanosDWG.apk Manual-de-instalacion.pdf --clobber
+          # Las novedades solo se ponen si no se ha escrito nada en la web.
+          notas="docs/versiones/$version.md"
+          if [ -f "$notas" ] && [ -z "$(gh release view "$ETIQUETA" --json body --jq .body)" ]; then
+            gh release edit "$ETIQUETA" --notes-file "$notas"
           fi
