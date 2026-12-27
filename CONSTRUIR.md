@@ -174,7 +174,7 @@ Con un plano abierto, en la barra de abajo:
 | **Contar** | Toca un símbolo y dice cuántos iguales hay |
 
 Al apoyar el dedo aparece una cruz amarilla con el punto al que engancharía y su
-tipo (extremo, intersección, punto medio…). Si mueves el dedo más de 6 px, el
+tipo (extremo, intersección, punto medio…). Si alejas el dedo un par de milímetros, el
 gesto pasa a ser paneo y la vista previa desaparece.
 
 **La prueba que de verdad importa:** busca una cota acotada en tu plano, mide esa
