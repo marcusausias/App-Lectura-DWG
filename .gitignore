@@ -9,7 +9,6 @@ local.properties
 vendor/
 
 # Planos de prueba: pesan demasiado para el repositorio.
-# Se referencian desde Drive (ver RETOMAR-PROYECTO.md).
 *.dwg
 *.dxf
 *.bak

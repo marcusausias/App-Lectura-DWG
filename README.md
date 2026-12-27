@@ -44,13 +44,18 @@ cota del plano y ver que coincide con lo que pone.
 
 ## Instalarla
 
-**Sin compilar nada:** cada cambio subido a GitHub genera el APK. En la pestaña
-*Actions* del repositorio, abre la última ejecución en verde y descarga
-`planos-dwg-apk` de la sección *Artifacts*. Dentro va el `.apk`: pásalo al móvil
-y ábrelo (Android pedirá permitir la instalación desde esa app).
+**[Descargar la última versión](https://github.com/marcusausias/App-Lectura-DWG/releases/latest)**
+desde el móvil, tocar `PlanosDWG.apk` y abrirlo. Hace falta Android 8 o
+posterior. Está explicado paso a paso en [INSTALAR.md](INSTALAR.md) y en el
+[manual en PDF](docs/Manual-de-instalacion.pdf).
 
-**Compilándola tú:** [INSTALAR.md](INSTALAR.md) lo explica paso a paso, y
-[CONSTRUIR.md](CONSTRUIR.md) da el detalle técnico.
+Para compilarla: [paso a paso](docs/COMPILAR-PASO-A-PASO.md) o
+[detalle técnico](docs/CONSTRUIR.md).
+
+**Publicar una versión nueva:** sube `versionCode` y `versionName` en
+`app/build.gradle.kts` y crea la etiqueta con ese mismo número (`v0.3.1`). GitHub
+pasa los tests, compila y publica el APK. Cualquier otro cambio también genera
+un APK de prueba, en *Actions → Artifacts*.
 
 ## Cómo está hecha
 
@@ -67,6 +72,7 @@ DWG ─► LibreDWG ─► extracción ─► aplanado de bloques ─► escena 
 | `app/src/main/cpp/` | Lectura del DWG con LibreDWG y puente JNI |
 | `app/src/main/java/` | Interfaz: visor, gestos, capas, mediciones, xrefs |
 | `app/src/test/` | Tests de la app; abren un DWG de verdad a través del puente nativo |
+| `docs/` | Manual de instalación, guías para compilar y [notas sobre el formato DWG](docs/FORMATO-DWG.md) |
 | `tools/` | Scripts para compilar LibreDWG y para analizar un plano desde el ordenador |
 
 ## Comprobar que todo funciona
@@ -113,10 +119,6 @@ del plano tal como lo dibujaría la app.
 
 ## Licencia
 
-LibreDWG es **GPL-3**. Mientras la app sea de uso propio no impone nada; si se
-distribuye a terceros, hay que ofrecerles también el código fuente bajo la misma
-licencia.
-
-`RETOMAR-PROYECTO.md` es el documento con el que arrancó el proyecto. Se
-conserva por su análisis del formato DWG y sus trampas; la arquitectura que
-describe (web con DXF) no es la que se acabó construyendo.
+[GPL-3](LICENSE), la misma que [LibreDWG](https://www.gnu.org/software/libredwg/),
+la biblioteca que lee los planos. Quien reparta la app a otros tiene que
+ofrecerles también el código fuente, que es el de este repositorio.

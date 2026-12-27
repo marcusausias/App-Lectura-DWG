@@ -1,13 +1,14 @@
 # Compila la app y deja el APK listo para descargar.
 #
-# Con esto no hace falta instalar Android Studio para probar una versión nueva:
-# en GitHub, pestaña Actions → la última ejecución → sección "Artifacts" →
-# "planos-dwg-apk". Dentro va el APK, que se instala en el móvil abriéndolo.
+# Cada cambio deja un APK de prueba en la pestaña Actions → la ejecución →
+# "Artifacts". Una etiqueta como v0.3.1 publica además esa versión en Releases,
+# que es de donde se descarga para instalarla.
 name: Android
 
 on:
   push:
     branches: ["main", "claude/**"]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -99,3 +100,34 @@ jobs:
             app/build/reports
             app/build/test-results
           if-no-files-found: ignore
+
+  # Solo con una etiqueta. Va aparte para que el permiso de escritura no lo
+  # tenga el trabajo que descarga y compila código de terceros.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Comprobar que la etiqueta coincide con la versión
+        run: grep -qF "versionName = \"${GITHUB_REF_NAME#v}\"" app/build.gradle.kts
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: planos-dwg-apk
+          path: salida
+
+      # El nombre del APK no lleva la versión para que el enlace de descarga
+      # directa, el que aparece en el manual, sirva siempre.
+      - name: Publicar la versión
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv "salida/PlanosDWG-${GITHUB_SHA::7}.apk" PlanosDWG.apk
+          cp docs/Manual-de-instalacion.pdf .
+          gh release create "$GITHUB_REF_NAME" PlanosDWG.apk Manual-de-instalacion.pdf \
+            --title "Planos DWG ${GITHUB_REF_NAME#v}" \
+            --notes-file "docs/versiones/${GITHUB_REF_NAME#v}.md"
