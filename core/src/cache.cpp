@@ -10,7 +10,11 @@ namespace {
 constexpr char kMagic[8] = {'D', 'W', 'G', 'C', 'A', 'C', 'H', 'E'};
 // Al cambiar el formato se sube la versión: una caché escrita por una versión
 // anterior se descarta y se vuelve a generar, en lugar de leerse mal.
-constexpr uint32_t kVersion = 4;
+//
+// También hay que subirla cuando cambia el resultado del procesado aunque el
+// formato sea el mismo: la 5 dejó de mezclar los bloques anónimos, y una caché
+// anterior seguiría enseñando cotas que no existen.
+constexpr uint32_t kVersion = 5;
 
 // Banderas empaquetadas en un byte por entidad.
 constexpr uint8_t kFlagClosed = 1 << 0;
@@ -133,6 +137,8 @@ bool writeCache(const std::string& path, const Scene& scene,
   }
 
   out.value(scene.bounds);
+  out.value(scene.mainBounds);
+  out.value(scene.strayCount);
   out.value(static_cast<uint32_t>(scene.entities.size()));
   for (const Entity& entity : scene.entities) {
     out.value(static_cast<uint8_t>(entity.type));
@@ -242,7 +248,8 @@ bool readCache(const std::string& path, const CacheStamp& expected, Scene& scene
   }
 
   uint32_t entityCount = 0;
-  if (!in.value(loaded.bounds) || !in.value(entityCount) ||
+  if (!in.value(loaded.bounds) || !in.value(loaded.mainBounds) ||
+      !in.value(loaded.strayCount) || !in.value(entityCount) ||
       entityCount > kMaxEntities) {
     std::fclose(file);
     return false;

@@ -48,13 +48,16 @@ double sagittaFor(const Bounds& bounds) {
 RenderData buildRenderData(const Scene& scene, double maxSagitta) {
   RenderData data;
 
-  if (scene.bounds.valid) {
-    data.origin = {(scene.bounds.min.x + scene.bounds.max.x) * 0.5,
-                   (scene.bounds.min.y + scene.bounds.max.y) * 0.5};
+  // Se centra en el dibujo, no en todo lo que hay en el archivo: con un objeto
+  // perdido a miles de kilómetros el centro caería lejos del plano, y el float
+  // ya no daría más que para pasos de varios centímetros.
+  const Bounds& main = scene.mainBounds.valid ? scene.mainBounds : scene.bounds;
+  if (main.valid) {
+    data.origin = {(main.min.x + main.max.x) * 0.5, (main.min.y + main.max.y) * 0.5};
   }
   if (scene.entities.empty()) return data;
 
-  if (!(maxSagitta > 0.0)) maxSagitta = sagittaFor(scene.bounds);
+  if (!(maxSagitta > 0.0)) maxSagitta = sagittaFor(main);
   const double pointSize = maxSagitta * kPointMarkFactor;
 
   // Las entidades se recorren agrupadas por capa en vez de en su orden

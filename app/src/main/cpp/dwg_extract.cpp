@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <set>
@@ -569,6 +570,25 @@ bool isDimension(int fixedtype) {
   }
 }
 
+// Nombre con el que se guarda un bloque en el diccionario.
+//
+// Los bloques anónimos —cotas, grupos, estados de bloques dinámicos— no tienen
+// nombre propio: en el archivo se llaman todos "*D", "*U" o "*X", y el número
+// que enseña AutoCAD no está guardado. Usar el nombre tal cual los fundía en
+// uno solo, y cada cota dibujaba también todas las demás, incluidas las que ya
+// nadie usa. Se les añade su identificador, que sí es único.
+std::string blockKeyOf(const Dwg_Object* object) {
+  std::string name =
+      readText(object->tio.object->tio.BLOCK_HEADER, "BLOCK_HEADER", "name");
+  if (!name.empty() && name[0] == '*') {
+    char suffix[24];
+    std::snprintf(suffix, sizeof(suffix), "#%lX",
+                  static_cast<unsigned long>(object->handle.value));
+    name += suffix;
+  }
+  return name;
+}
+
 std::string dimensionBlockName(Dwg_Data* dwg, const Dwg_Object* object) {
   const auto* dimension = reinterpret_cast<const Dwg_DIMENSION_common*>(
       object->tio.entity->tio.DIMENSION_LINEAR);
@@ -577,7 +597,7 @@ std::string dimensionBlockName(Dwg_Data* dwg, const Dwg_Object* object) {
   Dwg_Object* header = dwg_ref_object(dwg, dimension->block);
   if (header == nullptr || header->tio.object == nullptr) return {};
   if (header->fixedtype != DWG_TYPE_BLOCK_HEADER) return {};
-  return readText(header->tio.object->tio.BLOCK_HEADER, "BLOCK_HEADER", "name");
+  return blockKeyOf(header);
 }
 
 // Nombre del bloque al que apunta un INSERT.
@@ -586,7 +606,7 @@ std::string blockNameOf(Dwg_Data* dwg, const Dwg_Entity_INSERT* insert) {
   Dwg_Object* header = dwg_ref_object(dwg, insert->block_header);
   if (header == nullptr || header->tio.object == nullptr) return {};
   if (header->fixedtype != DWG_TYPE_BLOCK_HEADER) return {};
-  return readText(header->tio.object->tio.BLOCK_HEADER, "BLOCK_HEADER", "name");
+  return blockKeyOf(header);
 }
 
 dwgcore::InsertRef convertInsert(Dwg_Data* dwg, const Dwg_Entity_INSERT* insert) {
@@ -604,6 +624,21 @@ dwgcore::InsertRef convertInsert(Dwg_Data* dwg, const Dwg_Entity_INSERT* insert)
 
   ref.transform =
       dwgcore::insertTransform(origin, scaleX, scaleY, insert->rotation);
+
+  // Lo que se coloca en el punto de inserción es el punto base del bloque, que
+  // no siempre es su (0,0). Se resta antes de girar y escalar, porque está en
+  // las coordenadas del propio bloque.
+  if (insert->block_header != nullptr) {
+    const Dwg_Object* header = dwg_ref_object(dwg, insert->block_header);
+    if (header != nullptr && header->tio.object != nullptr &&
+        header->fixedtype == DWG_TYPE_BLOCK_HEADER) {
+      const BITCODE_3DPOINT& base = header->tio.object->tio.BLOCK_HEADER->base_pt;
+      dwgcore::Transform2D toBase;
+      toBase.tx = -base.x;
+      toBase.ty = -base.y;
+      ref.transform = dwgcore::concat(ref.transform, toBase);
+    }
+  }
   return ref;
 }
 
@@ -677,7 +712,7 @@ ExtractedScene extractScene(const std::string& path) {
     Dwg_Object_BLOCK_HEADER* header = object->tio.object->tio.BLOCK_HEADER;
     if (header == nullptr) continue;
 
-    const std::string name = readText(header, "BLOCK_HEADER", "name");
+    const std::string name = blockKeyOf(object);
     blockNameByHandle[static_cast<unsigned long>(object->handle.value)] = name;
 
     // Las referencias externas se declaran como bloque, pero su contenido está

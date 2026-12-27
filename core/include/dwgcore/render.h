@@ -27,7 +27,7 @@ struct RenderBatch {
 };
 
 struct RenderData {
-  // Centro de la escena, que se ha restado a todos los vértices.
+  // Centro del dibujo (`Scene::mainBounds`), restado a todos los vértices.
   //
   // OpenGL trabaja en float, con unas siete cifras significativas. Un plano de
   // obra tiene coordenadas de cinco o seis cifras enteras, y con coordenadas
@@ -55,7 +55,7 @@ double sagittaFor(const Bounds& bounds);
 RenderData buildRenderData(const Scene& scene, double maxSagitta);
 
 inline RenderData buildRenderData(const Scene& scene) {
-  return buildRenderData(scene, sagittaFor(scene.bounds));
+  return buildRenderData(scene, 0.0);  // 0: se deduce del tamaño del dibujo.
 }
 
 }  // namespace dwgcore

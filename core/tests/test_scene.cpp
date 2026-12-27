@@ -1,5 +1,6 @@
 // Tests del índice espacial y de la caché binaria.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -7,6 +8,7 @@
 #include <vector>
 
 #include "dwgcore/cache.h"
+#include "dwgcore/render.h"
 #include "dwgcore/scene.h"
 
 namespace {
@@ -284,6 +286,82 @@ void testCacheLeavesSceneUntouchedOnFailure() {
   check(current.entities.size() == before, "la escena sigue intacta");
 }
 
+// Un edificio en coordenadas UTM y unos restos olvidados cerca del (0,0): el
+// caso real de un plano que se abría aparentemente vacío.
+void testStrayObjectsDoNotSpoilTheView() {
+  std::printf("extensión: los objetos perdidos no cuentan para encuadrar\n");
+  std::vector<Entity> entities;
+  for (Entity& entity : makeGrid(30)) {
+    for (PolyVertex& vertex : entity.vertices) {
+      vertex.position.x += 748900.0;
+      vertex.position.y += 4041000.0;
+    }
+    updateBounds(entity);
+    entities.push_back(entity);
+  }
+  entities.push_back(makeLine({4600, -140}, {4610, -130}));
+  entities.push_back(makeLine({5100, 20}, {5110, 25}));
+
+  const Scene scene = buildScene(entities);
+  check(scene.strayCount == 2, "dos perdidos");
+  check(scene.bounds.min.x < 5000, "la extensión total sigue siendo la de todo");
+  check(scene.mainBounds.min.x == 748900.0 && scene.mainBounds.min.y == 4041000.0 &&
+            scene.mainBounds.max.x == 748929.5 && scene.mainBounds.max.y == 4041029.5,
+        "la del dibujo es la del edificio");
+
+  // El origen de los vértices sale del dibujo, así que el float no redondea.
+  const RenderData data = buildRenderData(scene);
+  double worst = 0.0;
+  for (size_t i = 0; i < 900 * 4; i += 2) {
+    const double x = data.vertices[i] + data.origin.x;
+    const double nearest = std::round(x * 2.0) / 2.0;  // La rejilla va de medio en medio.
+    worst = std::max(worst, std::fabs(x - nearest));
+  }
+  check(worst < 1e-5, "los vértices se dibujan en su sitio");
+
+  const std::string path = "dwgcore_stray_cache.bin";
+  Scene restored;
+  check(writeCache(path, scene, CacheStamp{1, 1}) && readCache(path, CacheStamp{1, 1}, restored),
+        "ida y vuelta por la caché");
+  check(restored.strayCount == 2 && restored.mainBounds.min.x == 748900.0,
+        "que conserva la extensión del dibujo");
+  std::remove(path.c_str());
+}
+
+void testRealContentIsNeverStray() {
+  std::printf("extensión: lo que forma parte del plano no se descarta\n");
+  // Un detalle pequeño separado del dibujo por una distancia parecida a él.
+  std::vector<Entity> beside = makeGrid(30);
+  beside.push_back(makeLine({100, 0}, {101, 1}));
+  Scene scene = buildScene(beside);
+  check(scene.strayCount == 0 && scene.mainBounds.max.x == 101.0, "un detalle a un lado");
+
+  // Dos dibujos de tamaño parecido muy separados: ninguno sobra.
+  std::vector<Entity> two = makeGrid(20);
+  for (Entity entity : makeGrid(20)) {
+    for (PolyVertex& vertex : entity.vertices) vertex.position.x += 10000.0;
+    updateBounds(entity);
+    two.push_back(entity);
+  }
+  scene = buildScene(two);
+  check(scene.strayCount == 0 && scene.mainBounds.max.x > 10000.0, "dos dibujos lejanos");
+
+  scene = buildScene({makeLine({0, 0}, {1, 1}), makeLine({5000, 5000}, {5001, 5001})});
+  check(scene.strayCount == 0, "con tan poco no se puede saber qué sobra");
+  check(!buildScene({}).mainBounds.valid, "un plano vacío no tiene extensión");
+}
+
+void testAnonymousBlocksAreNotSymbols() {
+  std::printf("símbolos: un bloque anónimo no es contable, tampoco dentro de una xref\n");
+  Entity dimension = makeLine({0, 0}, {1, 1});
+  dimension.blockPath = {"BASE", "BASE|*D#1F"};
+  Entity door = makeLine({2, 2}, {3, 3});
+  door.blockPath = {"BASE", "BASE|PUERTA"};
+  const Scene scene = buildScene({dimension, door});
+  check(scene.blocks[scene.entities[0].blockId].name == "BASE", "se salta el anónimo");
+  check(scene.blocks[scene.entities[1].blockId].name == "BASE|PUERTA", "y el normal se cuenta");
+}
+
 }  // namespace
 
 int main() {
@@ -296,6 +374,9 @@ int main() {
   testCacheRejectsStaleFile();
   testCacheRejectsGarbage();
   testCacheLeavesSceneUntouchedOnFailure();
+  testStrayObjectsDoNotSpoilTheView();
+  testRealContentIsNeverStray();
+  testAnonymousBlocksAreNotSymbols();
 
   std::printf("\n%d comprobaciones, %d fallos\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
