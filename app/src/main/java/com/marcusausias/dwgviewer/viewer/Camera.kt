@@ -141,9 +141,6 @@ data class Camera(
         private const val MIN_SCALE = 1e-9
         private const val MAX_SCALE = 1e9
 
-        /** Umbral para distinguir un toque de un arrastre, en píxeles. */
-        const val TAP_SLOP_PX = 6f
-
         fun sameView(a: Camera, b: Camera): Boolean =
             a.viewportWidth == b.viewportWidth &&
                 a.viewportHeight == b.viewportHeight &&

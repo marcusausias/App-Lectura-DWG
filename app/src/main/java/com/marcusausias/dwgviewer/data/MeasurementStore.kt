@@ -6,7 +6,14 @@ import com.marcusausias.dwgviewer.viewer.MeasureTool
 import com.marcusausias.dwgviewer.viewer.Measurement
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.Executors
 
 /**
  * Guarda las mediciones de cada plano.
@@ -18,34 +25,56 @@ import java.io.File
  *
  * El formato es JSON con `org.json`, que viene en Android. Para una lista de
  * unas decenas de entradas por plano no compensa arrastrar una base de datos.
+ *
+ * Todo pasa por un único hilo, en el orden en que se pide: con varios, un
+ * guardado antiguo podía terminar después que uno nuevo y dejar en disco la
+ * lista vieja. Ese hilo es de la app y no de la pantalla, así que cerrarla no
+ * cancela lo que quede por escribir.
  */
 class MeasurementStore(context: Context) {
 
     private val directory = File(context.filesDir, "measurements")
 
-    fun load(planKey: String): List<Measurement> {
+    /** Mediciones de un plano. [damagedCopy] indica que el archivo no se pudo leer. */
+    data class Loaded(val measurements: List<Measurement>, val damagedCopy: File? = null)
+
+    /** Lee las mediciones cuando ya se ha escrito todo lo pendiente. */
+    suspend fun restore(planKey: String): Loaded =
+        withContext(queue.coroutineContext) { read(planKey) }
+
+    /** Guarda en segundo plano y en orden. Llama a [onFailure] si no se puede. */
+    fun saveInOrder(planKey: String, measurements: List<Measurement>, onFailure: () -> Unit) {
+        queue.launch { if (!save(planKey, measurements)) onFailure() }
+    }
+
+    fun load(planKey: String): List<Measurement> = read(planKey).measurements
+
+    private fun read(planKey: String): Loaded {
         val file = fileFor(planKey)
-        if (!file.exists()) return emptyList()
+        if (!file.exists()) return Loaded(emptyList())
 
         return try {
             val array = JSONArray(file.readText())
-            (0 until array.length()).mapNotNull { index ->
-                parse(array.optJSONObject(index))
-            }
+            Loaded(
+                (0 until array.length()).mapNotNull { index ->
+                    parse(array.optJSONObject(index))
+                },
+            )
         } catch (error: Exception) {
-            // Un JSON corrupto no puede impedir abrir el plano. Se pierden las
-            // mediciones de ese archivo, que es malo, pero no tanto como que la
-            // app no arranque con ese plano nunca más.
+            // Un JSON corrupto no puede impedir abrir el plano, pero tampoco se
+            // tira: se aparta, porque el siguiente guardado lo machacaría.
             Log.w(TAG, "No se pudieron leer las mediciones de $planKey", error)
-            emptyList()
+            val copy = File(directory, "${safeName(planKey)}.averiado-${System.currentTimeMillis()}")
+            Loaded(emptyList(), copy.takeIf { file.renameTo(it) } ?: file)
         }
     }
 
-    fun save(planKey: String, measurements: List<Measurement>) {
-        try {
+    /** Devuelve si las mediciones han quedado guardadas. */
+    fun save(planKey: String, measurements: List<Measurement>): Boolean {
+        return try {
             if (measurements.isEmpty()) {
-                fileFor(planKey).delete()
-                return
+                val file = fileFor(planKey)
+                return file.delete() || !file.exists()
             }
             directory.mkdirs()
 
@@ -55,10 +84,17 @@ class MeasurementStore(context: Context) {
             // Se escribe a un temporal y se renombra: si la app muere a mitad,
             // el archivo anterior sigue intacto en vez de quedar a medias.
             val temporary = File(directory, "${safeName(planKey)}.json.tmp")
-            temporary.writeText(array.toString())
-            temporary.renameTo(fileFor(planKey))
+            temporary.outputStream().use { output ->
+                output.write(array.toString().toByteArray())
+                // Sin esto, un apagón tras el cambio de nombre puede dejar el
+                // archivo nuevo vacío.
+                output.fd.sync()
+            }
+            if (!temporary.renameTo(fileFor(planKey))) throw IOException("no se pudo renombrar")
+            true
         } catch (error: Exception) {
             Log.w(TAG, "No se pudieron guardar las mediciones de $planKey", error)
+            false
         }
     }
 
@@ -122,5 +158,9 @@ class MeasurementStore(context: Context) {
 
     private companion object {
         const val TAG = "MeasurementStore"
+
+        val queue = CoroutineScope(
+            SupervisorJob() + Executors.newSingleThreadExecutor().asCoroutineDispatcher(),
+        )
     }
 }

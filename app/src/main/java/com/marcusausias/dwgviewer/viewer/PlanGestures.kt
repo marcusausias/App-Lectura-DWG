@@ -12,8 +12,12 @@ import kotlin.math.abs
  * Paneo, zoom y toque sobre el plano.
  *
  * La navegación está siempre activa: un dedo desplaza y dos hacen zoom, sin
- * cambiar de modo. Medir se activará con un botón, y entonces cada toque
- * colocará un punto sin perder el arrastre para moverse.
+ * cambiar de modo. Con una herramienta de medir elegida, cada toque coloca un
+ * punto sin perder el arrastre para moverse.
+ *
+ * Un gesto empieza siendo un toque y deja de serlo para siempre en cuanto el
+ * dedo se aleja de donde se apoyó o aparece un segundo dedo. Mientras es un
+ * toque el plano no se mueve: si lo hiciera, el punto caería en otro sitio.
  */
 fun Modifier.planGestures(
     onPan: (Float, Float) -> Unit,
@@ -25,13 +29,18 @@ fun Modifier.planGestures(
     awaitEachGesture {
         val first = awaitFirstDown(requireUnconsumed = false)
 
+        // El margen lo da el sistema y depende de la densidad de la pantalla.
+        // Se compara con la distancia al punto de apoyo y no con el recorrido:
+        // el temblor del dedo suma recorrido sin ir a ninguna parte.
+        val slop = viewConfiguration.touchSlop
+        var isTap = true
+        var tapPosition = first.position
+
         // Mientras el dedo está apoyado y quieto se enseña dónde engancharía.
         // Es la única forma de saberlo antes de levantarlo, porque el propio
         // dedo tapa el punto.
-        onPreview(first.position.x, first.position.y)
-        var previewing = true
+        onPreview(tapPosition.x, tapPosition.y)
 
-        var totalMovement = 0f
         var previousCentroid = first.position
         var previousSpread = 0f
         var pointerCount = 1
@@ -39,7 +48,15 @@ fun Modifier.planGestures(
         while (true) {
             val event = awaitPointerEvent()
             val active = event.changes.filter { it.pressed }
-            if (active.isEmpty()) break
+            if (active.isEmpty()) {
+                // Un dedo levantado de verdad llega sin consumir. Si llega
+                // consumido, el sistema ha interrumpido el gesto.
+                if (isTap && event.changes.any { it.isConsumed }) {
+                    isTap = false
+                    onPreviewCancel()
+                }
+                break
+            }
 
             val centroid = active.fold(Offset.Zero) { acc, change -> acc + change.position } /
                 active.size.toFloat()
@@ -51,6 +68,24 @@ fun Modifier.planGestures(
                     active.size
             } else {
                 0f
+            }
+
+            if (isTap) {
+                if (active.size == 1 && (centroid - first.position).getDistance() <= slop) {
+                    tapPosition = centroid
+                    onPreview(centroid.x, centroid.y)
+                    active.forEach { if (it.positionChanged()) it.consume() }
+                    continue
+                }
+                // Ya no es un toque sino un gesto de mover o hacer zoom.
+                isTap = false
+                onPreviewCancel()
+                if (active.size == 1) {
+                    // El plano arranca desde el borde del margen: ni da un salto
+                    // ni se queda atrás respecto al dedo en un gesto rápido.
+                    val moved = centroid - first.position
+                    previousCentroid = first.position + moved * (slop / moved.getDistance())
+                }
             }
 
             // Al cambiar el número de dedos, las referencias anteriores dejan
@@ -75,31 +110,17 @@ fun Modifier.planGestures(
             val dy = centroid.y - previousCentroid.y
             if (dx != 0f || dy != 0f) onPan(dx, dy)
 
-            totalMovement += abs(dx) + abs(dy)
-
-            if (previewing) {
-                if (totalMovement > Camera.TAP_SLOP_PX || active.size > 1) {
-                    // Ya no es un toque sino un gesto de mover o hacer zoom.
-                    previewing = false
-                    onPreviewCancel()
-                } else {
-                    onPreview(centroid.x, centroid.y)
-                }
-            }
-
             previousCentroid = centroid
             previousSpread = spread
 
             active.forEach { if (it.positionChanged()) it.consume() }
         }
 
-        // El mismo umbral de 6 px que ya funcionaba en VISOR 3DS: sin él, el
-        // temblor normal del dedo convierte cualquier intento de mover el plano
-        // en un toque accidental.
-        if (previewing) onPreviewCancel()
-
-        if (totalMovement <= Camera.TAP_SLOP_PX) {
-            onTap(first.position.x, first.position.y)
+        // El punto va donde se estaba enseñando el enganche, no donde el dedo
+        // se apoyó: lo que se ve antes de soltar es lo que se marca.
+        if (isTap) {
+            onPreviewCancel()
+            onTap(tapPosition.x, tapPosition.y)
         }
     }
 }

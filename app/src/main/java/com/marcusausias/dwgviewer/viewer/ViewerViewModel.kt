@@ -168,6 +168,9 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                     PlanState.Failed("No se pudo abrir el plano: ${error.message ?: error.javaClass.simpleName}")
                 }
             }
+            // Las mediciones se recuperan antes de enseñar el plano. Si se hiciera
+            // después, lo que se midiera entretanto pisaría lo guardado.
+            val damaged = if (result is PlanState.Ready) restoreMeasurements() else false
             _state.value = result
 
             if (result is PlanState.Ready) {
@@ -181,8 +184,10 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                 fitPending = true
                 applyFitIfPending()
                 refreshTexts()
-                restoreMeasurements()
-                if (result.strayCount > 0) {
+                if (damaged) {
+                    _notice.value = "No se pudieron leer las mediciones guardadas de este plano. " +
+                        "Se ha apartado una copia del archivo."
+                } else if (result.strayCount > 0) {
                     _notice.value = "Hay ${result.strayCount} objetos muy lejos del plano. " +
                         "El encuadre no los tiene en cuenta."
                 }
@@ -402,6 +407,11 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
 
     // --- Medición ---------------------------------------------------------
 
+    /** Radio de enganche en unidades de dibujo con el zoom actual. */
+    private fun snapRadius(view: Camera): Double =
+        SNAP_RADIUS_DP * getApplication<Application>().resources.displayMetrics.density *
+            view.unitsPerPixel()
+
     fun selectTool(tool: MeasureTool) {
         // Cambiar de herramienta descarta lo que se estuviera marcando: dejarlo
         // a medias mezclaría puntos de dos mediciones distintas.
@@ -423,7 +433,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
 
         val view = _camera.value
         val (worldX, worldY) = view.screenToWorld(screenX, screenY)
-        val radius = SNAP_RADIUS_PX * view.unitsPerPixel()
+        val radius = snapRadius(view)
         val hidden = _hiddenLayers.value.toIntArray()
 
         when (tool) {
@@ -485,7 +495,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
 
         val view = _camera.value
         val (worldX, worldY) = view.screenToWorld(screenX, screenY)
-        val radius = SNAP_RADIUS_PX * view.unitsPerPixel()
+        val radius = snapRadius(view)
         val hit = ready.plan.snapAt(
             worldX, worldY, radius,
             _pending.value.points.lastOrNull(),
@@ -526,6 +536,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
             _pending.value = current.copy(points = current.points.dropLast(1))
             return
         }
+        if (_measurements.value.isEmpty()) return
         _measurements.value = _measurements.value.dropLast(1)
         persistMeasurements()
     }
@@ -657,25 +668,25 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
      * nada de lo medido.
      */
     private fun persistMeasurements() {
+        // Mientras se abre un plano la lista está vacía porque aún no se ha
+        // leído, no porque se haya borrado nada: guardarla lo borraría de verdad.
+        if (_state.value !is PlanState.Ready) return
         val planKey = currentPlanKey ?: return
-        val snapshot = _measurements.value
-        viewModelScope.launch(Dispatchers.IO) {
-            measurementStore.save(planKey, snapshot)
+        measurementStore.saveInOrder(planKey, _measurements.value) {
+            _notice.value = "No se pudieron guardar las mediciones. Revisa el espacio libre."
         }
     }
 
-    private fun restoreMeasurements() {
-        val planKey = currentPlanKey ?: return
-        viewModelScope.launch {
-            val restored = withContext(Dispatchers.IO) { measurementStore.load(planKey) }
-            if (restored.isEmpty()) return@launch
-
-            _measurements.value = restored
-            // Los identificadores tienen que seguir donde se quedaron: si se
-            // reiniciara el contador, dos mediciones compartirían id y borrar
-            // una quitaría la equivocada.
-            nextMeasurementId = restored.maxOf { it.id } + 1
-        }
+    /** Devuelve si había mediciones guardadas que no se han podido leer. */
+    private suspend fun restoreMeasurements(): Boolean {
+        val planKey = currentPlanKey ?: return false
+        val loaded = measurementStore.restore(planKey)
+        _measurements.value = loaded.measurements
+        // Los identificadores tienen que seguir donde se quedaron: si se
+        // reiniciara el contador, dos mediciones compartirían id y borrar una
+        // quitaría la equivocada.
+        nextMeasurementId = (loaded.measurements.maxOfOrNull { it.id } ?: 0L) + 1
+        return loaded.damagedCopy != null
     }
 
     private fun closeCurrent(plan: NativePlan? = (_state.value as? PlanState.Ready)?.plan) {
@@ -703,11 +714,12 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
 
     private companion object {
         /**
-         * Radio de enganche en píxeles.
+         * Radio de enganche en dp, para que mida lo mismo en cualquier móvil:
+         * unos 2,5 mm.
          *
          * Generoso a propósito: un dedo tapa bastante más que un cursor, y con
          * un radio pequeño enganchar se vuelve un ejercicio de puntería.
          */
-        const val SNAP_RADIUS_PX = 28.0
+        const val SNAP_RADIUS_DP = 16.0
     }
 }
