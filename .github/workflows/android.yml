@@ -128,6 +128,14 @@ jobs:
         run: |
           mv "salida/PlanosDWG-${GITHUB_SHA::7}.apk" PlanosDWG.apk
           cp docs/Manual-de-instalacion.pdf .
-          gh release create "$GITHUB_REF_NAME" PlanosDWG.apk Manual-de-instalacion.pdf \
-            --title "Planos DWG ${GITHUB_REF_NAME#v}" \
-            --notes-file "docs/versiones/${GITHUB_REF_NAME#v}.md"
+          titulo="Planos DWG ${GITHUB_REF_NAME#v}"
+          notas="docs/versiones/${GITHUB_REF_NAME#v}.md"
+          # Si la versión se ha creado desde la web de GitHub ya existe, y solo
+          # falta añadirle los archivos y el texto.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" PlanosDWG.apk Manual-de-instalacion.pdf --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "$titulo" --notes-file "$notas"
+          else
+            gh release create "$GITHUB_REF_NAME" PlanosDWG.apk Manual-de-instalacion.pdf \
+              --title "$titulo" --notes-file "$notas"
+          fi

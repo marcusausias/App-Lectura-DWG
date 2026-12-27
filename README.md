@@ -53,9 +53,11 @@ Para compilarla: [paso a paso](docs/COMPILAR-PASO-A-PASO.md) o
 [detalle técnico](docs/CONSTRUIR.md).
 
 **Publicar una versión nueva:** sube `versionCode` y `versionName` en
-`app/build.gradle.kts` y crea la etiqueta con ese mismo número (`v0.3.1`). GitHub
-pasa los tests, compila y publica el APK. Cualquier otro cambio también genera
-un APK de prueba, en *Actions → Artifacts*.
+`app/build.gradle.kts`, escribe las novedades en `docs/versiones/` y, en
+*Releases → Draft a new release*, crea la etiqueta con ese mismo número
+(`v0.3.1`) sobre `main` y pulsa *Publish release*. GitHub pasa los tests, compila
+y añade el APK a los pocos minutos. Cualquier otro cambio también genera un APK
+de prueba, en *Actions → Artifacts*.
 
 ## Cómo está hecha
 
