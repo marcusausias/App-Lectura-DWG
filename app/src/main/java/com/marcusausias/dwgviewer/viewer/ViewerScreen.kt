@@ -1,5 +1,6 @@
 package com.marcusausias.dwgviewer.viewer
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.marcusausias.dwgviewer.data.CaptureStore
 import kotlinx.coroutines.delay
 
 /** Ancho a partir del cual el panel de capas cabe fijo al lado del plano. */
@@ -83,6 +86,7 @@ fun ViewerScreen(model: ViewerViewModel = viewModel()) {
     val decimals by model.decimals.collectAsStateWithLifecycle()
     val unit by model.unit.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
+    val capture by model.capture.collectAsStateWithLifecycle()
 
     var showLayerSheet by remember { mutableStateOf(false) }
     var showMeasureSheet by remember { mutableStateOf(false) }
@@ -125,6 +129,41 @@ fun ViewerScreen(model: ViewerViewModel = viewModel()) {
             putExtra(Intent.EXTRA_TEXT, model.exportCsv().removePrefix("\uFEFF"))
         }
         context.startActivity(Intent.createChooser(intent, "Compartir mediciones"))
+    }
+
+    // Solo para Android 9 o anterior, donde guardar en Descargas sin preguntar
+    // exigiría pedir permiso para todo el almacenamiento.
+    val pdfSaver = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(CaptureStore.MIME_TYPE),
+    ) { uri -> if (uri != null) model.capture(uri) }
+
+    val openCapture = { uri: Uri ->
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, CaptureStore.MIME_TYPE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            context.startActivity(intent)
+        } catch (error: ActivityNotFoundException) {
+            model.showNotice("No hay ninguna app para abrir archivos PDF.")
+        }
+    }
+
+    val shareCapture = { uri: Uri ->
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = CaptureStore.MIME_TYPE
+            putExtra(Intent.EXTRA_STREAM, uri)
+            // El selector solo traspasa el permiso de lectura si va también aquí.
+            clipData = android.content.ClipData.newRawUri(null, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "Compartir captura"))
+    }
+
+    LaunchedEffect(capture) {
+        if (capture != null) {
+            delay(8000)
+            model.dismissCapture()
+        }
     }
 
     // Los avisos se retiran solos: no piden ninguna decisión.
@@ -240,6 +279,13 @@ fun ViewerScreen(model: ViewerViewModel = viewModel()) {
                             onFit = model::fitToPlan,
                             onLayers = { showLayerSheet = true },
                             onMeasurements = { showMeasureSheet = true },
+                            onCapture = {
+                                if (CaptureStore.savesDirectly) {
+                                    model.capture()
+                                } else {
+                                    pdfSaver.launch(model.captureFileName())
+                                }
+                            },
                             onToggleBackground = model::toggleBackground,
                             onPickFolder = { folderPicker.launch(null) },
                         )
@@ -254,6 +300,20 @@ fun ViewerScreen(model: ViewerViewModel = viewModel()) {
                                 linkingBlock = block
                                 xrefPicker.launch(DWG_MIME_TYPES)
                             },
+                        )
+                    }
+
+                    capture?.let { uri ->
+                        CaptureBar(
+                            onOpen = {
+                                model.dismissCapture()
+                                openCapture(uri)
+                            },
+                            onShare = {
+                                model.dismissCapture()
+                                shareCapture(uri)
+                            },
+                            modifier = Modifier.align(Alignment.CenterHorizontally),
                         )
                     }
 
@@ -337,6 +397,7 @@ private fun ViewerToolbar(
     onFit: () -> Unit,
     onLayers: () -> Unit,
     onMeasurements: () -> Unit,
+    onCapture: () -> Unit,
     onToggleBackground: () -> Unit,
     onPickFolder: () -> Unit,
     modifier: Modifier = Modifier,
@@ -375,8 +436,8 @@ private fun ViewerToolbar(
                 Icon(Icons.Filled.Straighten, contentDescription = "Mediciones")
             }
         }
-        IconButton(onClick = onToggleBackground) {
-            Icon(Icons.Filled.Contrast, contentDescription = "Cambiar fondo claro u oscuro")
+        IconButton(onClick = onCapture) {
+            Icon(Icons.Filled.PictureAsPdf, contentDescription = "Capturar la vista en PDF")
         }
         Box {
             IconButton(onClick = { menuOpen = true }) {
@@ -392,6 +453,14 @@ private fun ViewerToolbar(
                     },
                 )
                 DropdownMenuItem(
+                    text = { Text("Fondo claro u oscuro") },
+                    leadingIcon = { Icon(Icons.Filled.Contrast, contentDescription = null) },
+                    onClick = {
+                        menuOpen = false
+                        onToggleBackground()
+                    },
+                )
+                DropdownMenuItem(
                     text = { Text("Carpeta del proyecto (xrefs)") },
                     onClick = {
                         menuOpen = false
@@ -399,6 +468,33 @@ private fun ViewerToolbar(
                     },
                 )
             }
+        }
+    }
+}
+
+/** Confirma la captura y deja abrirla o enviarla sin ir a buscar el archivo. */
+@Composable
+private fun CaptureBar(
+    onOpen: () -> Unit,
+    onShare: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = Color(0xFF1A1C20),
+        shape = RoundedCornerShape(8.dp),
+        modifier = modifier.padding(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (CaptureStore.savesDirectly) "PDF en Descargas" else "PDF guardado",
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(onClick = onOpen) { Text("Abrir", color = Color(0xFFFFD400)) }
+            TextButton(onClick = onShare) { Text("Compartir", color = Color(0xFFFFD400)) }
         }
     }
 }

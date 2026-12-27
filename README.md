@@ -29,6 +29,11 @@ Los planos no salen del dispositivo.
 
 - **Mediciones guardadas** por plano, con etiqueta editable. Se conservan al
   cerrar la app.
+- **Captura vectorial en PDF** de lo que se ve en pantalla, con las capas
+  encendidas y las mediciones encima. Se guarda en *Descargas/Planos DWG* sin
+  preguntar nada (en Android 9 o anterior pide dónde). Los arcos van como curvas
+  y los textos se pueden buscar, así que se amplía sin perder definición. No
+  lleva escala: la página toma las proporciones de la pantalla.
 - **Exportar a CSV** preparado para Excel en español (punto y coma, coma
   decimal), con totales de longitud y superficie.
 
@@ -88,6 +93,9 @@ Para ver qué saca la app de un plano concreto sin pasar por el móvil:
 tools/probar-dwg.sh ~/planos/PROPUESTA.dwg salida.ppm
 ```
 
+Con `salida.pdf` en lugar de `salida.ppm` genera la captura vectorial del plano
+entero.
+
 Imprime entidades, capas y los tipos que no se convierten, y guarda una imagen
 del plano tal como lo dibujaría la app.
 
@@ -101,8 +109,6 @@ del plano tal como lo dibujaría la app.
 - **Entidades que no se convierten:** imágenes insertadas, tablas, líneas
   múltiples (MLINE), directrices múltiples (MULTILEADER), sólidos 3D y regiones.
   `tools/probar-dwg.sh` dice cuántas hay de cada una en un plano dado.
-- **Bloques dinámicos** con varios estados de visibilidad pueden mostrar todos
-  los estados superpuestos.
 - **Atributos** de bloques anidados dentro de otros bloques.
 
 ## Licencia

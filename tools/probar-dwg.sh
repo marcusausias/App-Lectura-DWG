@@ -3,7 +3,7 @@
 # enseña qué sale: entidades, capas, lo que no se convierte y una imagen.
 #
 # Uso:
-#   tools/probar-dwg.sh plano.dwg [salida.ppm] [ancho]
+#   tools/probar-dwg.sh plano.dwg [salida.ppm|salida.pdf] [ancho]
 #   tools/probar-dwg.sh --solo-compilar
 #
 # La primera vez clona y compila LibreDWG para el ordenador (unos minutos).
@@ -42,7 +42,7 @@ if [ "${1:-}" = "--solo-compilar" ]; then
   exit 0
 fi
 if [ $# -lt 1 ]; then
-  echo "uso: tools/probar-dwg.sh plano.dwg [salida.ppm] [ancho]" >&2
+  echo "uso: tools/probar-dwg.sh plano.dwg [salida.ppm|salida.pdf] [ancho]" >&2
   exit 2
 fi
 

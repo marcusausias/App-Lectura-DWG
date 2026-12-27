@@ -16,3 +16,4 @@ vendor/
 build-host/
 .kotlin/
 .cxx/
+build-core/

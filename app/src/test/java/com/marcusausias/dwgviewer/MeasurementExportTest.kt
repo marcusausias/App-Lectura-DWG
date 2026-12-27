@@ -9,6 +9,15 @@ import org.junit.Test
 
 class MeasurementExportTest {
 
+    @Test
+    fun `la captura se llama como el plano y el momento`() {
+        val moment = java.util.GregorianCalendar(2026, 11, 27, 9, 5, 3).time
+        assertEquals(
+            "Planta 1º_2 2026-12-27 09.05.03.pdf",
+            com.marcusausias.dwgviewer.data.CaptureStore.fileNameFor("Planta 1º/2.dwg", moment),
+        )
+    }
+
     private val sample = listOf(
         Measurement(1, MeasureTool.DISTANCE, emptyList(), 12.3456, label = "Tabique; salón"),
         Measurement(2, MeasureTool.AREA, emptyList(), 20.5),

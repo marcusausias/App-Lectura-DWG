@@ -21,3 +21,7 @@ add_test(NAME dwgcore_snap_tests COMMAND dwgcore_snap_tests)
 add_executable(dwgcore_style_tests test_style.cpp)
 target_link_libraries(dwgcore_style_tests PRIVATE dwgcore)
 add_test(NAME dwgcore_style_tests COMMAND dwgcore_style_tests)
+
+add_executable(dwgcore_pdf_tests test_pdf.cpp)
+target_link_libraries(dwgcore_pdf_tests PRIVATE dwgcore)
+add_test(NAME dwgcore_pdf_tests COMMAND dwgcore_pdf_tests)

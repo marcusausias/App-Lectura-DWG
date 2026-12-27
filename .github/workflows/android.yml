@@ -39,7 +39,7 @@ jobs:
 
       - name: Instalar NDK, CMake y Ninja
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+          sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build zlib1g-dev
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "ndk;$NDK_VERSION" "cmake;$CMAKE_VERSION" "platforms;android-35" "build-tools;35.0.0"

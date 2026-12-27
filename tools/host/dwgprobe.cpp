@@ -10,6 +10,7 @@
 
 #include "dwg_extract.h"
 #include "dwgcore/flatten.h"
+#include "dwgcore/pdf.h"
 #include "dwgcore/render.h"
 #include "dwgcore/scene.h"
 
@@ -40,7 +41,7 @@ struct Image {
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "uso: dwgprobe plano.dwg [salida.ppm] [ancho]\n");
+    std::fprintf(stderr, "uso: dwgprobe plano.dwg [salida.ppm|salida.pdf] [ancho]\n");
     return 2;
   }
   const auto t0 = std::chrono::steady_clock::now();
@@ -75,6 +76,11 @@ int main(int argc, char** argv) {
     std::printf("extensión          (%.3f, %.3f) - (%.3f, %.3f)\n", scene.bounds.min.x,
                 scene.bounds.min.y, scene.bounds.max.x, scene.bounds.max.y);
   }
+  if (scene.strayCount > 0) {
+    std::printf("dibujo             (%.3f, %.3f) - (%.3f, %.3f), sin %u objetos perdidos\n",
+                scene.mainBounds.min.x, scene.mainBounds.min.y, scene.mainBounds.max.x,
+                scene.mainBounds.max.y, scene.strayCount);
+  }
   size_t hiddenLayers = 0;
   for (const dwgcore::LayerStyle& style : scene.layerStyles) hiddenLayers += style.hidden;
   std::printf("capas ocultas      %zu\n", hiddenLayers);
@@ -85,18 +91,37 @@ int main(int argc, char** argv) {
     std::printf("sin convertir      %-24s %d\n", type.c_str(), count);
   }
 
-  if (argc < 3 || !scene.bounds.valid) return 0;
+  if (argc < 3 || !scene.mainBounds.valid) return 0;
+  const dwgcore::Bounds& view = scene.mainBounds;
+
+  // Captura vectorial del plano entero, como la que hace la app con lo visible.
+  const std::string target = argv[2];
+  if (target.size() > 4 && target.compare(target.size() - 4, 4, ".pdf") == 0) {
+    dwgcore::PdfOptions options;
+    options.view = view;
+    options.title = argv[1];
+    for (size_t i = 0; i < scene.layerStyles.size(); ++i) {
+      if (scene.layerStyles[i].hidden) options.hiddenLayers.push_back(uint16_t(i));
+    }
+    const auto start = std::chrono::steady_clock::now();
+    const std::string pdf = dwgcore::renderPdf(scene, options);
+    const auto end = std::chrono::steady_clock::now();
+    std::ofstream(target, std::ios::binary) << pdf;
+    std::printf("captura            %s, %zu KB en %.0f ms\n", argv[2], pdf.size() / 1024,
+                std::chrono::duration<double, std::milli>(end - start).count());
+    return 0;
+  }
 
   const int width = argc > 3 ? std::atoi(argv[3]) : 1600;
-  const double w = scene.bounds.max.x - scene.bounds.min.x;
-  const double h = scene.bounds.max.y - scene.bounds.min.y;
+  const double w = view.max.x - view.min.x;
+  const double h = view.max.y - view.min.y;
   if (!(w > 0.0) || !(h > 0.0)) return 0;
   const int height = std::clamp(int(width * h / w), 1, 8000);
   const double scale = std::min((width - 20) / w, (height - 20) / h);
 
   Image image(width, height);
-  const double cx = (scene.bounds.min.x + scene.bounds.max.x) * 0.5;
-  const double cy = (scene.bounds.min.y + scene.bounds.max.y) * 0.5;
+  const double cx = (view.min.x + view.max.x) * 0.5;
+  const double cy = (view.min.y + view.max.y) * 0.5;
 
   for (const dwgcore::RenderBatch& batch : render.batches) {
     unsigned char rgb[3] = {26, 28, 32};

@@ -21,9 +21,14 @@ add_library(dwgcore STATIC
   src/render.cpp
   src/snap.cpp
   src/measure.cpp
+  src/pdf.cpp
 )
 
 target_include_directories(dwgcore PUBLIC include)
+
+# zlib comprime las capturas en PDF. En Android viene con el sistema.
+find_package(ZLIB REQUIRED)
+target_link_libraries(dwgcore PUBLIC ZLIB::ZLIB)
 target_compile_options(dwgcore PRIVATE -Wall -Wextra)
 
 option(DWGCORE_BUILD_TESTS "Compilar los tests del núcleo geométrico" OFF)

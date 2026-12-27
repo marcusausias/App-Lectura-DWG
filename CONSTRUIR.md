@@ -10,6 +10,7 @@
 | JDK | 17 | Lo trae Android Studio |
 | perl | cualquiera | **LibreDWG genera código fuente con él durante el build** |
 | git | cualquiera | Clonar LibreDWG y su submódulo |
+| zlib | cualquiera | Solo para los tests en el ordenador; en Ubuntu, `zlib1g-dev` |
 
 En Android Studio: **Settings → SDK Tools** y marca `NDK (Side by side)` y
 `CMake`. Anota la ruta del NDK, que suele ser

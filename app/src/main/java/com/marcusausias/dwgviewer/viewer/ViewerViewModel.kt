@@ -4,12 +4,14 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.marcusausias.dwgviewer.data.CaptureStore
 import com.marcusausias.dwgviewer.data.DwgFileReader
 import com.marcusausias.dwgviewer.data.MeasurementExport
 import com.marcusausias.dwgviewer.data.MeasurementStore
 import com.marcusausias.dwgviewer.data.SettingsStore
 import com.marcusausias.dwgviewer.nativebridge.LayerStyle
 import com.marcusausias.dwgviewer.nativebridge.NativePlan
+import com.marcusausias.dwgviewer.nativebridge.PdfMark
 import com.marcusausias.dwgviewer.nativebridge.PlanText
 import com.marcusausias.dwgviewer.xref.ResolvedXref
 import com.marcusausias.dwgviewer.xref.XrefResolver
@@ -34,6 +36,8 @@ sealed interface PlanState {
         val name: String = "",
         val layerStyles: List<LayerStyle> = emptyList(),
         val xrefs: List<ResolvedXref> = emptyList(),
+        /** Objetos perdidos muy lejos del dibujo, que el encuadre no tiene en cuenta. */
+        val strayCount: Int = 0,
     ) : PlanState {
         val missingXrefs: List<ResolvedXref> get() = xrefs.filterNot { it.isResolved }
     }
@@ -43,6 +47,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val reader = DwgFileReader(application)
     private val measurementStore = MeasurementStore(application)
+    private val captureStore = CaptureStore(application)
     private val settings = SettingsStore(application)
     private val xrefStore = XrefStore(application)
     private val xrefResolver = XrefResolver(application, xrefStore)
@@ -94,6 +99,14 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     val notice: StateFlow<String?> = _notice.asStateFlow()
 
     fun dismissNotice() { _notice.value = null }
+
+    /** Última captura guardada, mientras se ofrece abrirla o compartirla. */
+    private val _capture = MutableStateFlow<Uri?>(null)
+    val capture: StateFlow<Uri?> = _capture.asStateFlow()
+
+    fun dismissCapture() { _capture.value = null }
+
+    fun showNotice(message: String) { _notice.value = message }
 
     /**
      * Recuerda la carpeta del proyecto.
@@ -169,6 +182,10 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
                 applyFitIfPending()
                 refreshTexts()
                 restoreMeasurements()
+                if (result.strayCount > 0) {
+                    _notice.value = "Hay ${result.strayCount} objetos muy lejos del plano. " +
+                        "El encuadre no los tiene en cuenta."
+                }
             }
         }
     }
@@ -233,6 +250,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
             name = document.name,
             layerStyles = plan.layerStyles(),
             xrefs = resolved,
+            strayCount = plan.strayCount(),
         )
     }
 
@@ -569,6 +587,63 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    // --- Captura vectorial --------------------------------------------------
+
+    fun captureFileName(): String =
+        CaptureStore.fileNameFor((_state.value as? PlanState.Ready)?.name.orEmpty())
+
+    /**
+     * Guarda en PDF lo que se está viendo: las capas encendidas, con las
+     * mediciones encima.
+     *
+     * [destination] es el documento elegido por el usuario. Sin él se guarda
+     * directamente en Descargas, que es lo normal desde Android 10.
+     */
+    fun capture(destination: Uri? = null) {
+        val ready = _state.value as? PlanState.Ready ?: return
+        val view = _camera.value
+        if (!view.isUsable) return
+
+        // Todo se fija aquí, en el momento de pulsar: el plano puede seguir
+        // moviéndose mientras se genera el archivo.
+        val area = view.visibleBounds()
+        val hidden = _hiddenLayers.value.toIntArray()
+        val decimals = _decimals.value
+        val unit = _unit.value
+        val marks = _measurements.value.map { measurement ->
+            PdfMark(
+                points = measurement.points,
+                style = when {
+                    measurement.isCount -> PdfMark.Style.POINTS
+                    measurement.isArea -> PdfMark.Style.CLOSED
+                    else -> PdfMark.Style.OPEN
+                },
+                label = measurement.formatted(decimals, unit),
+            )
+        }
+        val name = captureFileName()
+
+        _capture.value = null
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                val pdf = ready.plan.exportPdf(area, hidden, marks, ready.name)
+                when {
+                    pdf == null -> null
+                    destination != null -> destination.takeIf { captureStore.write(it, pdf) }
+                    android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q ->
+                        captureStore.saveToDownloads(name, pdf)
+                    else -> null
+                }
+            }
+            if (saved != null) {
+                _notice.value = null
+                _capture.value = saved
+            } else {
+                _notice.value = "No se pudo guardar la captura."
+            }
+        }
+    }
+
     private fun addMeasurement(measurement: Measurement) {
         _measurements.value = _measurements.value + measurement
         persistMeasurements()
@@ -606,6 +681,7 @@ class ViewerViewModel(application: Application) : AndroidViewModel(application) 
     private fun closeCurrent(plan: NativePlan? = (_state.value as? PlanState.Ready)?.plan) {
         plan?.close()
         _notice.value = null
+        _capture.value = null
         _visibleTexts.value = emptyList()
         _hiddenLayers.value = emptySet()
         // Las mediciones son de un plano concreto: conservarlas en pantalla al

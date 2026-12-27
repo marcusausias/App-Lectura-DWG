@@ -1,7 +1,11 @@
 package com.marcusausias.dwgviewer
 
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.database.Cursor
 import android.net.Uri
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -11,6 +15,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.marcusausias.dwgviewer.nativebridge.NativePlan
+import com.marcusausias.dwgviewer.nativebridge.PdfMark
 import com.marcusausias.dwgviewer.viewer.MeasureTool
 import com.marcusausias.dwgviewer.viewer.PlanState
 import com.marcusausias.dwgviewer.viewer.ViewerViewModel
@@ -22,6 +27,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
@@ -87,6 +93,10 @@ class PlanFlowTest {
         val texts = plan.visibleTexts(bounds[0], bounds[1], bounds[2], bounds[3], 0.0)
         assertTrue("devuelve textos", texts.isNotEmpty())
         assertTrue(texts.all { it.content.isNotEmpty() && it.layerId in layers.indices })
+        // Cada cota dibuja su bloque y solo el suyo. Cuando se mezclaban, este
+        // plano repetía cada texto de cota una docena de veces.
+        assertEquals("ningún texto repetido en el mismo sitio", texts.size, texts.distinct().size)
+        assertEquals("este plano no tiene objetos perdidos", 0, plan.strayCount())
 
         // Enganche y selección sobre un extremo real de la geometría.
         val diagonal = Math.hypot(bounds[2] - bounds[0], bounds[3] - bounds[1])
@@ -108,8 +118,21 @@ class PlanFlowTest {
         assertNotNull("hay símbolos contables", counted)
         assertTrue(counted!!.second >= 1)
 
+        // Captura vectorial del plano entero.
+        val pdf = plan.exportPdf(
+            bounds, IntArray(0),
+            listOf(PdfMark(listOf(x to y), PdfMark.Style.POINTS, "3 × Árbol")),
+            "Prueba",
+        )
+        assertNotNull("genera el PDF", pdf)
+        assertTrue(String(pdf!!, 0, 8, Charsets.ISO_8859_1) == "%PDF-1.4")
+        val everyLayer = IntArray(layers.size) { it }
+        val blank = plan.exportPdf(bounds, everyLayer, emptyList(), "")!!
+        assertTrue("con las capas apagadas no va nada", blank.size < 2000 && blank.size < pdf.size)
+
         val entityCount = plan.entityCount()
         plan.close()
+        assertEquals("cerrado ya no exporta", null, plan.exportPdf(bounds, IntArray(0), emptyList(), ""))
 
         // Segunda apertura: tiene que salir de la caché y ser idéntica.
         assertTrue("se escribió la caché", cache.exists() && cache.length() > 0)
@@ -186,6 +209,41 @@ class PlanFlowTest {
         assertTrue(csv.contains(";Salón;Superficie;"))
         assertEquals("Mediciones Dynblocks.csv", model.exportFileName())
 
+        // Captura: Robolectric no trae el almacén de Descargas, así que se pone
+        // uno que anota lo que le llega.
+        val downloads = Robolectric.setupContentProvider(FakeDownloads::class.java, "media")
+
+        // El botón está a la vista y guarda sin preguntar nada.
+        compose.onNodeWithContentDescription("Capturar la vista en PDF").performClick()
+        compose.waitUntil(timeoutMillis = 20_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            model.capture.value != null || model.notice.value != null
+        }
+        assertEquals(null, model.notice.value)
+        assertNotNull("se guarda en Descargas", model.capture.value)
+        assertEquals("Download/Planos DWG", downloads.values.getAsString("relative_path"))
+        assertEquals("application/pdf", downloads.values.getAsString("mime_type"))
+        assertTrue(
+            downloads.values.getAsString("_display_name")
+                .matches(Regex("Dynblocks \\d{4}-\\d\\d-\\d\\d \\d\\d\\.\\d\\d\\.\\d\\d\\.pdf")),
+        )
+        assertEquals("al acabar queda visible", 0, downloads.values.getAsInteger("is_pending"))
+        assertTrue(downloads.file.readText(Charsets.ISO_8859_1).endsWith("%%EOF\n"))
+        compose.onNodeWithText("PDF en Descargas").assertIsDisplayed()
+        compose.onNodeWithText("Compartir").assertIsDisplayed()
+
+        // Y en un documento elegido, lleva el contenido completo.
+        val target = Uri.parse("content://planos.prueba/captura.pdf")
+        val written = java.io.ByteArrayOutputStream()
+        shadowOf(context.contentResolver).registerOutputStreamSupplier(target) { written }
+        compose.activityRule.scenario.onActivity { model.capture(target) }
+        compose.waitUntil(timeoutMillis = 20_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            model.capture.value == target
+        }
+        val pdf = written.toString("ISO-8859-1")
+        assertTrue(pdf.startsWith("%PDF-1.4") && pdf.endsWith("%%EOF\n"))
+
         // Reabrir el mismo plano recupera las mediciones guardadas.
         compose.activityRule.scenario.onActivity { model.open(uri) }
         compose.waitUntil(timeoutMillis = 60_000) {
@@ -194,4 +252,31 @@ class PlanFlowTest {
         }
         assertEquals("Salón", model.measurements.value[1].label)
     }
+}
+
+/** Almacén de Descargas de mentira, con un solo archivo. */
+class FakeDownloads : ContentProvider() {
+    val values = ContentValues()
+    val file: File by lazy { File.createTempFile("captura", ".pdf") }
+
+    override fun onCreate() = true
+
+    override fun insert(uri: Uri, values: ContentValues?): Uri {
+        this.values.putAll(values)
+        return Uri.withAppendedPath(uri, "1")
+    }
+
+    override fun update(uri: Uri, values: ContentValues?, where: String?, args: Array<String>?): Int {
+        this.values.putAll(values)
+        return 1
+    }
+
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
+        ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode))
+
+    override fun delete(uri: Uri, where: String?, args: Array<String>?) = 1
+    override fun getType(uri: Uri) = "application/pdf"
+    override fun query(
+        uri: Uri, columns: Array<String>?, where: String?, args: Array<String>?, order: String?,
+    ): Cursor? = null
 }

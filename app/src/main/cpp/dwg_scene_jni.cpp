@@ -14,6 +14,7 @@
 #include "dwg_extract.h"
 #include "dwgcore/cache.h"
 #include "dwgcore/measure.h"
+#include "dwgcore/pdf.h"
 #include "dwgcore/snap.h"
 #include "dwgcore/render.h"
 #include "dwgcore/scene.h"
@@ -232,8 +233,9 @@ Java_com_marcusausias_dwgviewer_nativebridge_PlanNative_getLayerStyles(
   return result;
 }
 
-// Extensión del plano y origen restado a los vértices, en este orden:
-// minX, minY, maxX, maxY, originX, originY.
+// Extensión del dibujo y origen restado a los vértices, en este orden:
+// minX, minY, maxX, maxY, originX, originY, y cuántas entidades quedan fuera de
+// esa extensión por estar perdidas lejos del plano.
 JNIEXPORT jdoubleArray JNICALL
 Java_com_marcusausias_dwgviewer_nativebridge_PlanNative_getBounds(JNIEnv* env,
                                                                   jobject,
@@ -241,13 +243,14 @@ Java_com_marcusausias_dwgviewer_nativebridge_PlanNative_getBounds(JNIEnv* env,
   OpenPlan* plan = fromHandle(handle);
   if (plan == nullptr) return nullptr;
 
-  const dwgcore::Bounds& bounds = plan->scene.bounds;
-  const jdouble values[6] = {bounds.min.x,           bounds.min.y,
+  const dwgcore::Bounds& bounds = plan->scene.mainBounds;
+  const jdouble values[7] = {bounds.min.x,           bounds.min.y,
                              bounds.max.x,           bounds.max.y,
-                             plan->render.origin.x,  plan->render.origin.y};
-  jdoubleArray result = env->NewDoubleArray(6);
+                             plan->render.origin.x,  plan->render.origin.y,
+                             static_cast<jdouble>(plan->scene.strayCount)};
+  jdoubleArray result = env->NewDoubleArray(7);
   if (result == nullptr) return nullptr;
-  env->SetDoubleArrayRegion(result, 0, 6, values);
+  env->SetDoubleArrayRegion(result, 0, 7, values);
   return result;
 }
 
@@ -439,6 +442,55 @@ Java_com_marcusausias_dwgviewer_nativebridge_PlanNative_countSymbolInstances(
   OpenPlan* plan = fromHandle(handle);
   if (plan == nullptr || entityIndex < 0) return 0;
   return dwgcore::measureCount(plan->scene, static_cast<uint32_t>(entityIndex)).count;
+}
+
+// Captura vectorial de la parte visible: devuelve el PDF ya hecho.
+//
+// Las mediciones llegan aplanadas: `markPoints` lleva todas las coordenadas
+// seguidas y `markInfo`, por cada medición, cuántos puntos tiene y cómo se
+// dibuja (1: contorno cerrado, 2: solo los puntos).
+JNIEXPORT jbyteArray JNICALL
+Java_com_marcusausias_dwgviewer_nativebridge_PlanNative_exportPdf(
+    JNIEnv* env, jobject, jlong handle, jdouble minX, jdouble minY, jdouble maxX,
+    jdouble maxY, jintArray hiddenLayers, jdoubleArray markPoints, jintArray markInfo,
+    jobjectArray markLabels, jstring title) {
+  OpenPlan* plan = fromHandle(handle);
+  if (plan == nullptr) return nullptr;
+
+  dwgcore::PdfOptions options;
+  options.view.expand(dwgcore::Vec2{minX, minY});
+  options.view.expand(dwgcore::Vec2{maxX, maxY});
+  options.hiddenLayers = toLayerList(env, hiddenLayers);
+  options.title = toString(env, title);
+
+  std::vector<jdouble> points(static_cast<size_t>(env->GetArrayLength(markPoints)));
+  env->GetDoubleArrayRegion(markPoints, 0, static_cast<jsize>(points.size()), points.data());
+  std::vector<jint> info(static_cast<size_t>(env->GetArrayLength(markInfo)));
+  env->GetIntArrayRegion(markInfo, 0, static_cast<jsize>(info.size()), info.data());
+  const size_t labelCount = static_cast<size_t>(env->GetArrayLength(markLabels));
+
+  size_t at = 0;
+  for (size_t i = 0; i * 2 + 1 < info.size() && i < labelCount; ++i) {
+    dwgcore::PdfMark mark;
+    for (jint k = 0; k < info[i * 2] && at + 1 < points.size(); ++k, at += 2) {
+      mark.points.push_back({points[at], points[at + 1]});
+    }
+    mark.closed = info[i * 2 + 1] == 1;
+    mark.pointsOnly = info[i * 2 + 1] == 2;
+    auto label = static_cast<jstring>(
+        env->GetObjectArrayElement(markLabels, static_cast<jsize>(i)));
+    mark.label = toString(env, label);
+    env->DeleteLocalRef(label);
+    options.marks.push_back(std::move(mark));
+  }
+
+  const std::string pdf = dwgcore::renderPdf(plan->scene, options);
+  if (pdf.empty()) return nullptr;
+  jbyteArray result = env->NewByteArray(static_cast<jsize>(pdf.size()));
+  if (result == nullptr) return nullptr;
+  env->SetByteArrayRegion(result, 0, static_cast<jsize>(pdf.size()),
+                          reinterpret_cast<const jbyte*>(pdf.data()));
+  return result;
 }
 
 }  // extern "C"

@@ -56,6 +56,16 @@ data class EntityMeasure(
     val points: List<Pair<Double, Double>>,
 )
 
+/** Una medición tal como se dibuja en la captura en PDF. */
+data class PdfMark(
+    val points: List<Pair<Double, Double>>,
+    val style: Style,
+    val label: String,
+) {
+    /** El código es el que espera `exportPdf` en dwg_scene_jni.cpp. */
+    enum class Style(val code: Int) { OPEN(0), CLOSED(1), POINTS(2) }
+}
+
 /**
  * Un tramo del buffer de vértices: la geometría de una capa con un color.
  *
@@ -81,6 +91,10 @@ data class RenderBatch(
  * de ser válido, así que no puede cerrarse mientras la vista siga dibujando.
  */
 class NativePlan private constructor(private var handle: Long) : AutoCloseable {
+
+    // La captura se genera en otro hilo. Sin este cerrojo, abrir otro plano en
+    // ese momento liberaría la memoria que se está leyendo.
+    private val lock = Any()
 
     val isOpen: Boolean get() = handle != 0L
 
@@ -109,8 +123,17 @@ class NativePlan private constructor(private var handle: Long) : AutoCloseable {
 
     fun entityCount(): Int = PlanNative.getEntityCount(handle)
 
-    /** minX, minY, maxX, maxY del plano en coordenadas de dibujo. */
+    /**
+     * minX, minY, maxX, maxY del dibujo, sin contar los objetos perdidos lejos
+     * de él ([strayCount]).
+     */
     fun bounds(): DoubleArray? = PlanNative.getBounds(handle)?.copyOfRange(0, 4)
+
+    /**
+     * Cuántas entidades han quedado fuera de [bounds] por estar a una distancia
+     * enorme del dibujo: restos que alguien olvidó cerca del origen, casi siempre.
+     */
+    fun strayCount(): Int = PlanNative.getBounds(handle)?.get(6)?.toInt() ?: 0
 
     /** Punto que se ha restado a todos los vértices para no perder precisión. */
     fun origin(): DoubleArray? = PlanNative.getBounds(handle)?.copyOfRange(4, 6)
@@ -195,7 +218,47 @@ class NativePlan private constructor(private var handle: Long) : AutoCloseable {
     fun symbolInstances(entityIndex: Int): Int =
         PlanNative.countSymbolInstances(handle, entityIndex)
 
-    override fun close() {
+    /**
+     * Captura vectorial de una parte del plano: un PDF de una página.
+     *
+     * [view] es minX, minY, maxX, maxY en coordenadas de dibujo. Devuelve null
+     * si el plano ya se ha cerrado o la vista no tiene tamaño. Se puede llamar
+     * desde cualquier hilo.
+     */
+    fun exportPdf(
+        view: DoubleArray,
+        hiddenLayers: IntArray,
+        marks: List<PdfMark>,
+        title: String,
+    ): ByteArray? {
+        val points = DoubleArray(marks.sumOf { it.points.size } * 2)
+        var at = 0
+        for (mark in marks) {
+            for ((x, y) in mark.points) {
+                points[at++] = x
+                points[at++] = y
+            }
+        }
+        val info = IntArray(marks.size * 2)
+        marks.forEachIndexed { index, mark ->
+            info[index * 2] = mark.points.size
+            info[index * 2 + 1] = mark.style.code
+        }
+        val labels = Array(marks.size) { marks[it].label }
+
+        return synchronized(lock) {
+            if (handle == 0L) {
+                null
+            } else {
+                PlanNative.exportPdf(
+                    handle, view[0], view[1], view[2], view[3],
+                    hiddenLayers, points, info, labels, title,
+                )
+            }
+        }
+    }
+
+    override fun close() = synchronized(lock) {
         if (handle != 0L) {
             PlanNative.closePlan(handle)
             handle = 0L
@@ -301,6 +364,19 @@ object PlanNative {
         radius: Double,
         hiddenLayers: IntArray,
     ): Int
+
+    external fun exportPdf(
+        handle: Long,
+        minX: Double,
+        minY: Double,
+        maxX: Double,
+        maxY: Double,
+        hiddenLayers: IntArray,
+        markPoints: DoubleArray,
+        markInfo: IntArray,
+        markLabels: Array<String>,
+        title: String,
+    ): ByteArray?
 
     external fun measureEntity(handle: Long, entityIndex: Int): DoubleArray?
     external fun countSymbolName(handle: Long, entityIndex: Int): String?
