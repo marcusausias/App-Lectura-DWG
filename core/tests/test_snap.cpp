@@ -155,6 +155,63 @@ void testSnapOnCurve() {
             "el punto está sobre la circunferencia");
 }
 
+void testCrowdedArea() {
+  std::printf("enganche: en una zona densa gana lo que está bajo el dedo\n");
+  // Un sombreado con miles de rayas y, dibujada al final, la esquina que se
+  // toca. Si solo se mirasen las primeras rayas, la esquina no existiría.
+  std::vector<Entity> entities;
+  for (int i = 0; i < 3000; ++i) {
+    const double x = -9.0 + 18.0 * i / 3000.0;
+    entities.push_back(makeLine({x, 2.0}, {x + 0.3, 9.0}));
+  }
+  entities.push_back(makeLine({0, 0}, {30, 0}));
+  entities.push_back(makeLine({0.5, -5}, {0.5, 1}));
+  Scene scene = buildScene(entities);
+
+  SnapOptions options;
+  options.radius = 10.0;
+  const SnapResult corner = snap(scene, {0.01, 0.01}, options);
+  check(corner.type == SnapType::Endpoint, "engancha a un extremo");
+  checkNear(corner.point.x, 0.0, kTight, "X del extremo tocado");
+  checkNear(corner.point.y, 0.0, kTight, "Y del extremo tocado");
+
+  options.endpoint = false;
+  options.midpoint = false;
+  const SnapResult crossing = snap(scene, {0.52, 0.01}, options);
+  check(crossing.type == SnapType::Intersection, "y al cruce tocado");
+  checkNear(crossing.point.x, 0.5, kTight, "X del cruce");
+  checkNear(crossing.point.y, 0.0, kTight, "Y del cruce");
+
+  check(pickEntity(scene, {20.0, 0.1}, 12.0) == 3000, "y selecciona la línea tocada");
+}
+
+void testCurveHasNoFalsePoints() {
+  std::printf("enganche: un arco no tiene extremos por el medio\n");
+  // Los puntos con los que se dibuja un arco no existen en el plano: ofrecerlos
+  // como extremo daría una medida exacta en apariencia y arbitraria en realidad.
+  Entity arc;
+  arc.type = EntityType::Arc;
+  arc.vertices = {{{-5.0, 0.0}, 1.0}, {{5.0, 0.0}, 0.0}};
+  updateBounds(arc);
+  Scene scene = buildScene({arc});
+
+  SnapOptions options;
+  options.radius = 1.0;
+  const double angle = -1.0;
+  const SnapResult edge =
+      snap(scene, {5.2 * std::cos(angle), 5.2 * std::sin(angle)}, options);
+  check(edge.type == SnapType::OnEdge, "a media curva solo hay curva");
+  checkNear(edge.point.x, 5.0 * std::cos(angle), kTight, "X exacta sobre el arco");
+  checkNear(edge.point.y, 5.0 * std::sin(angle), kTight, "Y exacta sobre el arco");
+
+  const SnapResult middle = snap(scene, {0.2, -4.8}, options);
+  check(middle.type == SnapType::Midpoint, "el punto medio del arco sí existe");
+  checkNear(middle.point.x, 0.0, kTight, "X del punto medio");
+  checkNear(middle.point.y, -5.0, kTight, "Y del punto medio");
+
+  check(snap(scene, {4.9, 0.3}, options).type == SnapType::Endpoint, "y sus extremos");
+}
+
 void testPickEntity() {
   std::printf("selección: se elige la entidad más cercana al toque\n");
   Scene scene = buildScene({makeLine({0, 0}, {10, 0}), makeLine({0, 5}, {10, 5})});
@@ -260,6 +317,8 @@ int main() {
   testSnapRespectsRadius();
   testHiddenLayersDoNotSnap();
   testSnapOnCurve();
+  testCrowdedArea();
+  testCurveHasNoFalsePoints();
   testPickEntity();
   testDistanceAndPolyline();
   testAreaMeasurement();

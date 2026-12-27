@@ -41,10 +41,9 @@ struct SnapOptions {
   Vec2 reference;
   bool hasReference = false;
 
-  // Topes de trabajo. Existen porque un toque no puede tardar más de unos pocos
-  // milisegundos aunque caiga sobre una zona con mucha geometría encima.
-  int maxSegments = 400;
-  int maxIntersectionPairs = 4000;
+  // Cuántos tramos, de los más cercanos, se cruzan entre sí. Es lo único que
+  // crece con el cuadrado de lo que hay debajo del dedo.
+  int maxCrossingSegments = 300;
 };
 
 struct SnapResult {
